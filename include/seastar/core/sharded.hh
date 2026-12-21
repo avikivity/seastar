@@ -687,6 +687,10 @@ concept sharded_has_stop = requires {
     // named stop() just because the signature is incorrect, and instead
     // force the user to resolve the ambiguity.
     { &Service::stop };
+} || requires (Service& s) {
+    // &Service::stop is ill-formed when stop is overloaded, so also detect
+    // a stop() that can be called without arguments.
+    s.stop();
 };
 
 template <bool stop_exists>
@@ -830,7 +834,7 @@ template <typename Func, typename... Args, typename Ret>
 requires std::invocable<Func, Service&, Args&&...>
 Ret
 sharded<Service>::invoke_on(unsigned id, smp_submit_to_options options, Func&& func, Args&&... args) {
-    return smp::submit_to(id, options, [this, func = std::forward<Func>(func), args = std::tuple(std::move(args)...)] () mutable {
+    return smp::submit_to(id, options, [this, func = std::forward<Func>(func), args = std::tuple<std::decay_t<Args>...>(std::forward<Args>(args)...)] () mutable {
         auto inst = get_local_service();
         return std::apply(std::forward<Func>(func), std::tuple_cat(std::forward_as_tuple(*inst), std::move(args)));
     });

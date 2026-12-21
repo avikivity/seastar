@@ -380,7 +380,8 @@ seastar_add_test (abortable_fifo
 seastar_add_test (io_queue
   SOURCES io_queue_test.cc)
 
-if (Seastar_LTTNG)
+# The test runs io_tester, so it needs the applications to be built.
+if (Seastar_LTTNG AND Seastar_APPS)
   add_custom_target (test_unit_io_trace_lttng_run
     COMMAND ${CMAKE_COMMAND} -E env ${Seastar_TEST_ENVIRONMENT}
       ${CMAKE_CURRENT_SOURCE_DIR}/io_trace_test.py
@@ -439,6 +440,9 @@ seastar_add_test (httpd
 
 seastar_add_test (websocket
   SOURCES websocket_test.cc)
+
+seastar_add_test (ip
+  SOURCES ip_test.cc)
 
 seastar_add_test (ipv6
   SOURCES ipv6_test.cc)
@@ -561,6 +565,9 @@ seastar_add_test (scheduling_group
 
 seastar_add_test (scheduling_group_nesting
   SOURCES scheduling_group_nesting_test.cc)
+
+seastar_add_test (tcp
+  SOURCES tcp_test.cc)
 
 seastar_add_test (timer
   SOURCES timer_test.cc)
@@ -998,3 +1005,17 @@ seastar_add_test (gate
 seastar_add_test (test_fixture
   SOURCES
     test_fixture_test.cc)
+
+# Seastar's own tests include the testing headers, since modules are
+# optional. This one checks the seastar.testing module that consumers
+# who build with modules use instead.
+if (Seastar_MODULE)
+  seastar_add_test (testing_module
+    SOURCES
+      testing_module_test.cc)
+  # Match the GNU extensions the seastar.testing module is built with
+  # (see hello_cxx_module).
+  set_target_properties (test_unit_testing_module
+    PROPERTIES
+      CXX_EXTENSIONS ON)
+endif ()

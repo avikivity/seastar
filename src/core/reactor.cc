@@ -49,6 +49,7 @@
 #include <sys/socket.h>
 #include <sys/inotify.h>
 #include <sys/wait.h>
+#include <sys/auxv.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/eventfd.h>
@@ -913,8 +914,25 @@ static void print_with_backtrace(const char* cause, bool oneline = true, bool im
 // Installs signal handler stack for current thread.
 // The stack remains installed as long as the returned object is kept alive.
 // When it goes out of scope the previous handler is restored.
+//
+// SIGSTKSZ can't be trusted to be large enough. The signal frame the kernel
+// pushes holds the CPU's extended register state, and once the process has
+// been granted AMX (see ARCH_REQ_XCOMP_PERM) it includes the 8k tile data
+// too, so the kernel rejects (with ENOMEM) an alternate stack smaller than
+// about 12k. That is more than musl's constant SIGSTKSZ (8k), and
+// AT_MINSIGSTKSZ doesn't account for AMX either. So use a generous floor,
+// and also follow glibc's sysconf(_SC_SIGSTKSZ) in using four times the
+// kernel's minimum frame size, should the CPU need even more.
+static size_t signal_handler_stack_size() {
+    size_t size = std::max<size_t>(SIGSTKSZ, 64 * 1024);
+#ifdef AT_MINSIGSTKSZ
+    size = std::max<size_t>(size, getauxval(AT_MINSIGSTKSZ) * 4);
+#endif
+    return size;
+}
+
 static decltype(auto) install_signal_handler_stack() {
-    size_t size = SIGSTKSZ;
+    size_t size = signal_handler_stack_size();
     auto mem = std::make_unique<char[]>(size);
     stack_t stack;
     stack_t prev_stack;
@@ -922,11 +940,11 @@ static decltype(auto) install_signal_handler_stack() {
     stack.ss_flags = 0;
     stack.ss_size = size;
     auto r = sigaltstack(&stack, &prev_stack);
-    throw_system_error_on(r == -1);
+    throw_system_error_on(r == -1, "sigaltstack");
     return defer([mem = std::move(mem), prev_stack] () mutable noexcept {
         try {
             auto r = sigaltstack(&prev_stack, NULL);
-            throw_system_error_on(r == -1);
+            throw_system_error_on(r == -1, "sigaltstack");
         } catch (...) {
             mem.release(); // We failed to restore previous stack, must leak it.
             seastar_logger.error("Failed to restore signal stack: {}", seastar::formattable(std::current_exception()));
@@ -2415,16 +2433,20 @@ reactor::fstatfs(int fd) noexcept {
 }
 
 future<std::filesystem::space_info>
-reactor::file_system_space(std::string_view pathname) noexcept {
+reactor::file_system_space(std::string_view pathname_view) noexcept {
+    auto pathname = fs::path(pathname_view);
     auto sr = co_await _thread_pool->submit<syscall_result_extra<std::filesystem::space_info>>(
-            internal::thread_pool_submit_reason::file_operation, [path = std::filesystem::path(pathname)] {
+            internal::thread_pool_submit_reason::file_operation, [&] {
         std::error_code ec;
-        auto si = std::filesystem::space(path, ec);
-        return wrap_syscall(ec.value(), si);
+        auto si = std::filesystem::space(pathname, ec);
+        // Unlike a system call, std::filesystem::space() doesn't report a
+        // failure by returning -1 and setting errno, but in ec, so we can't
+        // use wrap_syscall().
+        return syscall_result_extra<std::filesystem::space_info>(ec ? -1 : 0, ec.value(), si);
     });
     if (sr.failed()) {
         co_return coroutine::exception(
-          sr.make_fs_exception_ptr("std::filesystem::space failed", fs::path(pathname)));
+          sr.make_fs_exception_ptr("std::filesystem::space failed", pathname));
     }
     co_return sr.extra;
 }
@@ -3517,6 +3539,11 @@ int reactor::do_run() {
         // keep running while it's active
     }
     _finished_running_tasks = true;
+    // Nothing polls the backend anymore, so let it destroy its AIO contexts
+    // now, on all the shards at once. Otherwise each would wait for its
+    // contexts when its reactor is destroyed, and shard 0's reactor is
+    // destroyed only after the other shards' threads have exited.
+    _backend->start_destroying_aio_contexts();
     _smp->arrive_at_event_loop_end();
     if (_id == 0) {
         _smp->join_all();
