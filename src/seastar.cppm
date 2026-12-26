@@ -208,6 +208,7 @@ module;
 #include <seastar/util/conversions.hh>
 #include <seastar/util/defer.hh>
 #include <seastar/util/file.hh>
+#include <seastar/util/iostream.hh>
 #include <seastar/util/later.hh>
 #include <seastar/util/lazy.hh>
 #include <seastar/util/log-cli.hh>
@@ -420,6 +421,8 @@ using seastar::measuring_output_stream;
 using seastar::memory_allocator;
 using seastar::memory_input_stream;
 using seastar::memory_output_stream;
+using seastar::mmap_anonymous;
+using seastar::mmap_area;
 using seastar::named_gate;
 using seastar::named_semaphore;
 using seastar::named_semaphore_aborted;
@@ -544,6 +547,7 @@ using seastar::this_smp_shard_count;
 using seastar::thread;
 using seastar::thread_attributes;
 using seastar::throw_pthread_error;
+using seastar::throw_system_error_on;
 using seastar::throw_with_backtrace;
 using seastar::timed_out_error;
 using seastar::timer;
@@ -625,6 +629,7 @@ using seastar::experimental::spawn_parameters;
 
 export namespace seastar::http {
 
+using seastar::http::basic_connection_factory;
 using seastar::http::client;
 using seastar::http::connection_factory;
 using seastar::http::no_retry_strategy;
@@ -915,6 +920,8 @@ using seastar::util::read_entire_stream;
 using seastar::util::read_entire_stream_contiguous;
 using seastar::util::skip_entire_stream;
 using seastar::util::temporary_buffer_data_source;
+using seastar::util::with_file_input_stream;
+using seastar::util::write_to_stream_and_close;
 
 }
 
